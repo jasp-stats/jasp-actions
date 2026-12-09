@@ -61,11 +61,9 @@ environment artifacts, coverage calculation, and Codecov upload. Coverage
 uses the same Linux/lockfile setup as unit tests, including installing JAGS
 before setting up jaspTools when requested.
 
-Both workflows reference `jasp-stats/jasp-actions/setup-r-test-env@master`,
-following the repository's existing action-reference convention. To test a
-branch before merging, point those two action references at the branch too.
-A relative `uses: ./setup-r-test-env` would look in the calling module's checkout,
-which does not contain this action.
+Both workflows use `$/setup-r-test-env` to load the setup action from the same
+repository and commit as the reusable workflow. Modules can use `@v1` for the
+current v1 release or reference a branch to test workflow changes before merging.
 
 The older `setup-test-env` action remains available for existing callers; it
 does not implement the current lockfile/latest-package setup.
