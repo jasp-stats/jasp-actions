@@ -125,7 +125,10 @@ jobs:
           jaspsyntax-source: ${{ matrix.jasp == 'release' && 'r-universe' || inputs.jaspsyntax_source }}
 
       - name: Install the module from the checkout
-        run: remotes::install_local(".", dependencies = FALSE, upgrade = "never", force = TRUE, lib = .libPaths()[1L])
+        run: |
+          status <- system2("R", c("CMD", "INSTALL", "-l", shQuote(.libPaths()[1L]), "."))
+          if (status != 0L)
+            quit(status = status)
         shell: Rscript {0}
 
       - name: Record unit-test environment
