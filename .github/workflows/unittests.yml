@@ -113,7 +113,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Set up the test environment
-        uses: jasp-stats/jasp-actions/setup-r-test-env@master
+        uses: vandenman/jasp-actions/setup-r-test-env@fix_ci
         with:
           r-version: ${{ matrix.r }}
           packages: ${{ matrix.packages }}
@@ -123,6 +123,10 @@ jobs:
           jaspsyntax: ${{ matrix.jasp == 'release' && 'r-universe' || inputs.jaspsyntax }}
           r-universe: ${{ matrix.jasp == 'release' && 'true' || inputs.r_universe }}
           jaspsyntax-source: ${{ matrix.jasp == 'release' && 'r-universe' || inputs.jaspsyntax_source }}
+
+      - name: Install the module from the checkout
+        run: remotes::install_local(".", dependencies = FALSE, upgrade = "never", force = TRUE, lib = .libPaths()[1L])
+        shell: Rscript {0}
 
       - name: Record unit-test environment
         id: record-test-environment
@@ -190,7 +194,9 @@ jobs:
           retention-days: ${{ inputs.environment_retention_days }}
 
       - name: Run unit tests
-        run: source("tests/testthat.R")
+        run: |
+          jaspTools::setPkgOption("reinstall.modules", FALSE)
+          source("tests/testthat.R")
         shell: Rscript {0}
 
       - name: Upload snapshot diffs
