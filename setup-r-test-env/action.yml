@@ -342,6 +342,12 @@ runs:
         system(paste("sudo", res$install_scripts))
       shell: Rscript {0}
 
+    # renv's deadline covers the entire install, including source builds on a cold runner.
+    - name: Allow three hours for the Windows lockfile restore
+      if: runner.os == 'Windows' && inputs.packages == 'lockfile'
+      run: cat("options(renv.install.timeout = 10800L)\n", file = Sys.getenv("R_PROFILE_USER"), append = TRUE)
+      shell: Rscript --vanilla {0}
+
     - uses: r-lib/actions/setup-renv@v2
       if: inputs.packages == 'lockfile'
       with:
