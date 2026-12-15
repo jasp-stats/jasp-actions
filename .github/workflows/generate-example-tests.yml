@@ -93,7 +93,7 @@ jobs:
 
       - name: Check which tests are out of date
         id: check
-        uses: jasp-stats/jasp-actions/generate-example-tests@master
+        uses: $/generate-example-tests
         with:
           sources: ${{ inputs.sources }}
           files: ${{ inputs.files }}
@@ -113,7 +113,7 @@ jobs:
 
       - name: Set up the test environment
         if: steps.check.outputs.todo != '0'
-        uses: jasp-stats/jasp-actions/setup-r-test-env@master
+        uses: $/setup-r-test-env
         with:
           r-version: '4.5.2'
           packages: lockfile
@@ -132,7 +132,7 @@ jobs:
       - name: Generate the tests
         id: generate
         if: steps.check.outputs.todo != '0'
-        uses: jasp-stats/jasp-actions/generate-example-tests@master
+        uses: $/generate-example-tests
         with:
           sources: ${{ inputs.sources }}
           files: ${{ inputs.files }}
