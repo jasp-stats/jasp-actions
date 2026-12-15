@@ -1,0 +1,110 @@
+name: Reusable workflow to comment the unit tests of JASP files on pull requests from forks
+
+# A pull request from a fork gets a read-only token, so generate-example-tests.yml can neither push the tests to it nor
+# comment on it: it uploads them as example-tests.patch in its artifact. This workflow, called from a workflow_run
+# trigger on that workflow, posts that patch on the pull request, and updates its earlier comment when the tests are up
+# to date.
+#
+# It runs with write access, so it runs no code of the pull request: the artifact is only read, as untrusted text.
+
+on:
+  workflow_call:
+
+jobs:
+  comment-example-tests:
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name != github.repository
+      && github.event.workflow_run.conclusion != 'cancelled'
+      && github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+
+    steps:
+      - name: Comment the tests on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          artifact="example-tests-attempt-${RUN_ATTEMPT}"
+          dir="$RUNNER_TEMP/example-tests"
+          if ! gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "$dir"; then
+            echo "The run has no artifact $artifact: nothing to comment."
+            exit 0
+          fi
+          if [ ! -f "$dir/pr-number" ]; then
+            echo "The artifact names no pull request: nothing to comment."
+            exit 0
+          fi
+
+          # The artifact comes from the pull request's own run: check that it names the pull request of that run
+          pr=$(head -c 20 "$dir/pr-number" | tr -d '[:space:]')
+          if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+            echo "::error::The artifact names no valid pull request number."
+            exit 1
+          fi
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr}" --jq '.head.sha')
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "Pull request #$pr is now at ${head:0:9}, not ${HEAD_SHA:0:9}: the run for its new commits comments."
+            exit 0
+          fi
+
+          marker='<!-- jasp-actions:generate-example-tests -->'
+          existing=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" | tail -n 1)
+
+          body="$RUNNER_TEMP/comment.md"
+          patch="$dir/example-tests.patch"
+          if [ ! -s "$patch" ]; then
+            if [ -z "$existing" ]; then
+              echo "No test changed and no earlier comment: nothing to comment."
+              exit 0
+            fi
+            {
+              echo "$marker"
+              echo "The tests of the JASP files in this pull request are up to date as of \`${HEAD_SHA:0:9}\` ([run]($RUN_URL))."
+            } > "$body"
+          else
+            # A fence longer than any run of backticks in the patch, so the patch cannot end it
+            longest=$({ grep -o '`*' "$patch" || true; } | awk '{ if (length($0) > n) n = length($0) } END { print n + 0 }')
+            fence=$(printf '`%.0s' $(seq 1 $(( longest < 3 ? 3 : longest + 1 ))))
+            {
+              echo "$marker"
+              echo "The JASP files added or changed in this pull request need their unit tests (re)generated. They were generated with jaspTools from \`${HEAD_SHA:0:9}\` ([run]($RUN_URL), its summary lists them)."
+              echo
+              echo "GitHub Actions cannot push to a branch of a fork, so please add them to this pull request yourself, from the root of the module on your branch:"
+              echo
+              echo '```bash'
+              echo "gh run download $RUN_ID --repo $GITHUB_REPOSITORY --name $artifact --dir example-tests"
+              echo "git apply --index example-tests/example-tests.patch"
+              echo "rm -r example-tests"
+              echo 'git commit -m "Update the unit tests of the JASP files"'
+              echo '```'
+              echo
+              echo "Without \`gh\`: download \`$artifact\` from the [run]($RUN_URL), unzip it and \`git apply --index example-tests.patch\`. Check that the expected results are right: they are what the analyses give now, which may differ from the results saved in the JASP file. Snapshots left as \`*.new.*\` candidates are reviewed with \`jaspTools::reviewSnapshots()\`."
+              if [ "$(wc -c < "$patch")" -lt 50000 ]; then
+                echo
+                echo "<details><summary>The patch</summary>"
+                echo
+                echo "${fence}diff"
+                cat "$patch"
+                echo "$fence"
+                echo
+                echo "</details>"
+              fi
+            } > "$body"
+          fi
+
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -F "body=@${body}" > /dev/null
+            echo "Updated the comment on pull request #$pr"
+          else
+            gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          fi
+        shell: bash
