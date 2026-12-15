@@ -1,0 +1,85 @@
+name: 'Generate the unit tests of the JASP files of a module'
+description: >-
+  Generates a unit test for each analysis of the JASP files of a module (inst/examples and tests/testthat/jaspfiles)
+  whose test is missing or older than the file, runs it and accepts its new snapshots, and removes the generated tests
+  of JASP files that are gone. Needs a full-history checkout, and (unless dry-run) R with jaspTools set up and the
+  module installed, e.g. with setup-r-test-env.
+inputs:
+  module-path:
+    description: 'Path to the module checkout (with its full history).'
+    required: false
+    default: '.'
+  sources:
+    description: 'Comma-separated example sources: library (inst/examples), verified and other (tests/testthat/jaspfiles/<source>). Verified tests are only made when missing.'
+    required: false
+    default: 'library,verified,other'
+  files:
+    description: 'Empty: the JASP files whose test is missing or out of date. all: every JASP file. Otherwise the JASP files to regenerate, relative to the module, separated by newlines or commas.'
+    required: false
+    default: ''
+  accept:
+    description: 'Snapshots to accept: new (those without a reference yet), all (also changed references) or none. Snapshots not accepted stay as candidates (*.new.*) for jaspTools::reviewSnapshots().'
+    required: false
+    default: 'new'
+  timeout-minutes:
+    description: 'Time limit per JASP file, in minutes.'
+    required: false
+    default: '30'
+  output-dir:
+    description: 'Where to write summary.md, results.json and snapshot-review.html. Empty means <runner temp>/example-tests.'
+    required: false
+    default: ''
+  dry-run:
+    description: 'true: only count the tests to generate or remove (output todo). Needs only R and git, not jaspTools.'
+    required: false
+    default: 'false'
+outputs:
+  todo:
+    description: 'dry-run: the number of test files to generate or remove.'
+    value: ${{ steps.generate.outputs.todo }}
+  processed:
+    description: 'The number of JASP files processed.'
+    value: ${{ steps.generate.outputs.processed }}
+  removed:
+    description: 'The number of generated tests removed because their JASP file is gone.'
+    value: ${{ steps.generate.outputs.removed }}
+  failed:
+    description: 'The number of JASP files for which no test could be generated (error or timeout).'
+    value: ${{ steps.generate.outputs.failed }}
+  failing:
+    description: 'The number of generated test files whose tests fail.'
+    value: ${{ steps.generate.outputs.failing }}
+  pending:
+    description: 'The number of snapshots left for review.'
+    value: ${{ steps.generate.outputs.pending }}
+  output-dir:
+    description: 'The directory with summary.md, results.json and snapshot-review.html.'
+    value: ${{ steps.generate.outputs.output-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Generate the tests
+      id: generate
+      env:
+        SOURCES: ${{ inputs.sources }}
+        FILES: ${{ inputs.files }}
+        ACCEPT: ${{ inputs.accept }}
+        TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        MODULE_PATH: ${{ inputs.module-path }}
+        OUTPUT_DIR: ${{ inputs.output-dir || format('{0}/example-tests', runner.temp) }}
+      run: |
+        echo "output-dir=$OUTPUT_DIR" >> "$GITHUB_OUTPUT"
+        Rscript "${{ github.action_path }}/generateExampleTests.R" "$MODULE_PATH" "$OUTPUT_DIR"
+      shell: bash
+
+    - name: Summary
+      if: inputs.dry-run != 'true'
+      env:
+        OUTPUT_DIR: ${{ steps.generate.outputs.output-dir }}
+      run: |
+        if [ -f "$OUTPUT_DIR/summary.md" ]; then
+          cat "$OUTPUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+      shell: bash

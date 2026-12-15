@@ -1,0 +1,225 @@
+name: Reusable workflow to generate the unit tests of JASP files
+
+# Generates a unit test for each analysis of the JASP files of a module (inst/examples/*.jasp and
+# tests/testthat/jaspfiles/{verified,other}/*.jasp) whose test is missing or older than the file, and removes the
+# generated tests of JASP files that are gone. The tests come from jaspTools (as makeTestsFromExamples makes them):
+# one test file per JASP file, test-<source>-<name>.R, with a test_that() block per analysis.
+#
+# The new tests are proposed in a pull request from botExampleTests/<branch> into the branch that triggered the run,
+# so that their expected results are reviewed before they are merged. That pull request is updated by later runs.
+
+on:
+  workflow_call:
+    inputs:
+      needs_JAGS:
+        description: 'Should JAGS be available?'
+        required: false
+        type: boolean
+        default: false
+      sources:
+        description: 'Comma-separated example sources: library (inst/examples), verified and other (tests/testthat/jaspfiles/<source>). Verified tests are only made when missing.'
+        required: false
+        type: string
+        default: 'library,verified,other'
+      files:
+        description: 'Empty: the JASP files whose test is missing or out of date. all: every JASP file. Otherwise the JASP files to regenerate, relative to the module, separated by newlines or commas.'
+        required: false
+        type: string
+        default: ''
+      accept:
+        description: 'Snapshots to accept: new (those without a reference yet), all (also changed references) or none. The others are committed as candidates (*.new.*) to review with jaspTools::reviewSnapshots().'
+        required: false
+        type: string
+        default: 'new'
+      timeout_minutes:
+        description: 'Time limit per JASP file, in minutes.'
+        required: false
+        type: number
+        default: 30
+      jasp_version:
+        description: 'JASP version to run the analyses with: development, or the tag of a JASP release (e.g. v0.99.1). Use the version the unit tests of the module run with.'
+        required: false
+        type: string
+        default: 'development'
+      jaspsyntax:
+        description: 'r-universe (the current JASP release), or a jaspSyntax branch, tag or commit on GitHub. Empty means jaspSyntax development.'
+        required: false
+        type: string
+        default: ''
+      artifact_retention_days:
+        description: 'Days to keep the artifact with the summary and the snapshot review page.'
+        required: false
+        type: number
+        default: 14
+    secrets:
+      PUSH_TOKEN:
+        description: 'Token that may push branches and open pull requests, e.g. secrets.REPOS_KEY. Without it the GITHUB_TOKEN is used: then the repository must allow GitHub Actions to create pull requests, and the unit tests do not run on that pull request by themselves.'
+        required: false
+
+jobs:
+  generate-example-tests:
+    # Forks inherit the caller workflow, but should only open pull requests when asked to. Never for the bot branch
+    # itself, nor for pull requests (their merge ref is no branch to propose tests to).
+    if: >-
+      (github.repository_owner == 'jasp-stats' || github.event_name == 'workflow_dispatch')
+      && startsWith(github.ref, 'refs/heads/')
+      && !startsWith(github.ref_name, 'botExampleTests/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      # Each run catches up on everything that is out of date, so a newer run can replace an older one
+      group: generate-example-tests-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: true
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      BOT_BRANCH: botExampleTests/${{ github.ref_name }}
+
+    steps:
+      # The history decides which tests are out of date. Check out with the GITHUB_TOKEN: the push token is only
+      # needed to push.
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up R to check what is out of date
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.5.2'
+
+      - name: Check which tests are out of date
+        id: check
+        uses: jasp-stats/jasp-actions/generate-example-tests@master
+        with:
+          sources: ${{ inputs.sources }}
+          files: ${{ inputs.files }}
+          dry-run: 'true'
+
+      - name: Close the pull request when everything is up to date
+        if: steps.check.outputs.todo == '0'
+        env:
+          GH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
+        run: |
+          pr=$(gh pr list --head "$BOT_BRANCH" --base "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr close "$pr" --delete-branch --comment "The tests of all JASP files on \`$GITHUB_REF_NAME\` are up to date."
+          fi
+          echo "The tests of all JASP files are up to date."
+        shell: bash
+
+      - name: Set up the test environment
+        if: steps.check.outputs.todo != '0'
+        uses: jasp-stats/jasp-actions/setup-r-test-env@master
+        with:
+          r-version: '4.5.2'
+          packages: lockfile
+          needs-jags: ${{ inputs.needs_JAGS }}
+          jasp-version: ${{ inputs.jasp_version }}
+          jaspsyntax: ${{ inputs.jaspsyntax }}
+
+      - name: Install the module from the checkout
+        if: steps.check.outputs.todo != '0'
+        run: |
+          status <- system2("R", c("CMD", "INSTALL", "-l", shQuote(.libPaths()[1L]), "."))
+          if (status != 0L)
+            quit(status = status)
+        shell: Rscript {0}
+
+      - name: Generate the tests
+        id: generate
+        if: steps.check.outputs.todo != '0'
+        uses: jasp-stats/jasp-actions/generate-example-tests@master
+        with:
+          sources: ${{ inputs.sources }}
+          files: ${{ inputs.files }}
+          accept: ${{ inputs.accept }}
+          timeout-minutes: ${{ inputs.timeout_minutes }}
+
+      - name: Upload the summary and the snapshot review
+        if: always() && steps.generate.outputs.output-dir != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: example-tests-attempt-${{ github.run_attempt }}
+          path: ${{ steps.generate.outputs.output-dir }}
+          if-no-files-found: ignore
+          retention-days: ${{ inputs.artifact_retention_days }}
+
+      - name: Propose the tests in a pull request
+        if: steps.check.outputs.todo != '0'
+        env:
+          PUSH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
+          TOKEN_NAME: ${{ secrets.PUSH_TOKEN && 'PUSH_TOKEN' || 'GITHUB_TOKEN' }}
+          OUTPUT_DIR: ${{ steps.generate.outputs.output-dir }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          paths=(tests/testthat)
+          if [ -z "$(git status --porcelain -- "${paths[@]}")" ]; then
+            echo "No test changed."
+            exit 0
+          fi
+          git status --short -- "${paths[@]}"
+
+          # A token git cannot use only shows up as "could not read Username", so check it first
+          if ! permissions=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.push // "unknown"' 2>&1); then
+            echo "::error::${TOKEN_NAME} cannot access ${GITHUB_REPOSITORY}, it is probably expired or revoked: ${permissions}"
+            exit 1
+          fi
+          if [ "${permissions}" = "false" ]; then
+            echo "::error::${TOKEN_NAME} has no write access to ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+          remote="https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          bot_email="41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.email "$bot_email"
+          git config --local user.name "github-actions[bot]"
+
+          pr=$(gh pr list --head "$BOT_BRANCH" --base "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number // empty')
+
+          # Someone may have pushed to the bot branch, e.g. reviewed snapshots: never overwrite that.
+          if git fetch --quiet "$remote" "refs/heads/${BOT_BRANCH}:refs/remotes/bot/branch" 2>/dev/null; then
+            others=$(git log --format='%ae' "HEAD..refs/remotes/bot/branch" | grep -vxF "$bot_email" || true)
+            if [ -n "$others" ]; then
+              message="New JASP files or changes on \`$GITHUB_REF_NAME\` need their tests (re)generated ([run]($RUN_URL)), but \`$BOT_BRANCH\` has commits of others that this would overwrite. Merge or close this pull request; the next run then proposes the remaining tests."
+              echo "::warning::${BOT_BRANCH} has commits of others, it is not updated."
+              if [ -n "$pr" ]; then gh pr comment "$pr" --body "$message"; fi
+              exit 0
+            fi
+          fi
+
+          git switch --create "$BOT_BRANCH"
+          git add --all -- "${paths[@]}"
+          git commit --quiet -m "Update the unit tests of the JASP files" \
+                            -m "Generated by jasp-actions/generate-example-tests from ${GITHUB_SHA}: ${RUN_URL}"
+          # Each run regenerates everything that is out of date on the branch, so its commit replaces the previous one
+          git push --force "$remote" "HEAD:refs/heads/${BOT_BRANCH}"
+
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "The tests of the JASP files that were added or changed on \`$GITHUB_REF_NAME\`, generated with jaspTools from \`${GITHUB_SHA:0:9}\` ([run]($RUN_URL))."
+            echo
+            echo "Check that the expected results are right before merging: they are what the analyses give now, which may differ from the results saved in the JASP file (see the warnings)."
+            echo
+            sed 's/^## .*//' "$OUTPUT_DIR/summary.md"
+          } > "$body"
+
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --body-file "$body"
+            echo "Updated pull request #$pr"
+          else
+            gh pr create --base "$GITHUB_REF_NAME" --head "$BOT_BRANCH" \
+              --title "Unit tests of the JASP files on $GITHUB_REF_NAME" --body-file "$body"
+          fi
+        shell: bash
+
+      - name: Fail when tests could not be generated
+        if: steps.generate.outputs.failed != '' && steps.generate.outputs.failed != '0'
+        run: |
+          echo "::error::No test could be generated for ${{ steps.generate.outputs.failed }} JASP file(s), see the summary."
+          exit 1
+        shell: bash

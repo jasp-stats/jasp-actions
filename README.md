@@ -131,3 +131,55 @@ jobs:
 A form may use the forms of another module through a relative import, like `import "../../../jaspDistributions"` in jaspLearnStats. Before generating, `update-wrappers/fetchImportedModules.sh` clones each such module that is missing from `jasp-stats` (default branch) and links its `inst/` folder at the imported path, which is where JASP finds the installed module.
 
 To run it locally on a checkout, with jaspSyntax and roxygen2 installed: `Rscript update-wrappers/updateWrappers.R <module>` (run `bash update-wrappers/fetchImportedModules.sh <module>` first if its forms import another module).
+
+## Generate the unit tests of JASP files
+
+`.github/workflows/generate-example-tests.yml` makes a unit test for each analysis of the JASP files of a module whenever such a file is added or changed, and proposes it in a pull request. The tests are the ones `jaspTools::makeTestsFromExamples()` makes: one test file per JASP file, with a `test_that()` block per analysis that runs the R syntax of the analysis on the data of the file and compares its tables, HTML and plots with snapshots in `tests/testthat/_snaps`.
+
+| JASP file | Test |
+|---|---|
+| `inst/examples/<name>.jasp` (Data Library) | `tests/testthat/test-library-<name>.R` |
+| `tests/testthat/jaspfiles/verified/<name>.jasp` | `tests/testthat/test-verified-<name>.R` (only made when missing) |
+| `tests/testthat/jaspfiles/other/<name>.jasp` | `tests/testthat/test-other-<name>.R` |
+
+Add this as `.github/workflows/generate-example-tests.yml` to a module:
+
+```yaml
+name: Generate unit tests from JASP files
+
+on:
+  push:
+    branches:
+      - master
+    paths: ['inst/examples/*.jasp', 'tests/testthat/jaspfiles/*/*.jasp', '.github/workflows/generate-example-tests.yml']
+  workflow_dispatch:
+    inputs:
+      files:
+        description: 'JASP files to regenerate (relative to the module, comma-separated), or all. Empty: those that are out of date.'
+        required: false
+        default: ''
+
+jobs:
+  generate-example-tests:
+    uses: jasp-stats/jasp-actions/.github/workflows/generate-example-tests.yml@master
+    with:
+      files: ${{ inputs.files }}
+      # needs_JAGS: true   # for modules that need JAGS, as in their unit tests
+    secrets:
+      PUSH_TOKEN: ${{ secrets.REPOS_KEY }}
+    permissions:
+      contents: write
+      pull-requests: write
+```
+
+What a run does:
+
+- **What is out of date** is decided from the history, not from the diff of the push: a test is regenerated when it is missing, or when the last commit that changed its JASP file is not an ancestor of the last commit that changed the test. So a failed or cancelled run is caught up by the next one, and a test a developer regenerated in the same commit is left alone. This check runs first with only R and git; the full R setup (`setup-r-test-env`, lockfile packages, the module installed from the checkout) only runs when something is out of date. Pass `files: all` (or a list of files) to regenerate on demand.
+- **Generating** runs each JASP file in its own R process with a time limit (`timeout_minutes`, default 30), since an analysis can crash R or never finish. A file that fails leaves nothing behind and makes the run fail after the pull request is made; the summary shows the error.
+- **Snapshots**: the new test is run once, which writes its plots. With `accept: new` (default) the snapshots that had no reference yet are accepted with `jaspTools::applySnapshotReview()`, so a new test passes. A reference that changed is not accepted: its candidate (`*.new.*`) is committed for review with `jaspTools::reviewSnapshots()` on the pull request branch. `accept: all` accepts those too, `accept: none` nothing. The artifact `example-tests-attempt-<n>` holds `summary.md`, `results.json` and `snapshot-review.html`.
+- **Removed JASP files**: a generated test whose JASP file is gone is removed with its snapshots. Tests without the "auto-generated" header (written by hand), tests that read their file elsewhere (older tests of `tests/testthat/jaspfiles/library/`) and existing verified tests are never changed.
+- **The pull request** comes from `botExampleTests/<branch>` into the branch that was pushed. Each run replaces its commit with everything that is out of date at that moment, and updates the description with the summary; it is closed when nothing is out of date anymore. If someone else pushed to `botExampleTests/<branch>` (e.g. reviewed snapshots), the run does not overwrite it and comments on the pull request instead.
+
+`PUSH_TOKEN` must be allowed to push branches and open pull requests. Without it the `GITHUB_TOKEN` is used: the repository then has to allow GitHub Actions to create pull requests (Settings > Actions > General), and pull requests opened with it do not start the unit-test workflows by themselves. The expected results are what the analyses give with the setup of the unit tests (Ubuntu, lockfile packages, JASP development); `jasp_version` and `jaspsyntax` choose another JASP version, as in the unit tests.
+
+To run it locally on a checkout with its history, with jaspTools set up and the module installed: `Rscript generate-example-tests/generateExampleTests.R <module> <output dir>` (`DRY_RUN=true` only lists what is out of date; `FILES`, `SOURCES`, `ACCEPT` and `TIMEOUT_MINUTES` as the inputs above).
