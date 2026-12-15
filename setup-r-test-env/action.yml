@@ -355,6 +355,62 @@ runs:
         # (gridExtra) whose cached dependency (gtable) needed a newer package (rlang) not installed yet.
         cache-version: 8
 
+    # Posit Package Manager's macOS binaries of the packages that link to Boom (BoomSpikeSlab, bsts) are built without
+    # Boom's library: they leave its symbols to be looked up at load time, so loading them fails with
+    # "symbol not found in flat namespace '__ZN4BOOM9GlobalRng3rngE'" (and a module that imports them cannot be installed).
+    # CRAN's macOS binaries include it. Reinstall those that do not load: from the CRAN binary when CRAN has the locked
+    # version, otherwise from source. The renv library entry (a link into the renv cache) is replaced, the cache is not.
+    - name: Repair the packages that link to Boom on macOS
+      if: runner.os == 'macOS' && inputs.packages == 'lockfile'
+      run: |
+        lib  <- .libPaths()[1L]
+        cran <- "https://cloud.r-project.org"
+        ip   <- utils::installed.packages(lib.loc = lib, fields = "LinkingTo")
+        linksToBoom <- rownames(ip)[!is.na(ip[, "LinkingTo"]) & grepl("\\bBoom\\b", ip[, "LinkingTo"])]
+
+        # In a fresh R: a failed dyn.load must not stay behind in this process
+        loads <- function(pkg) {
+          out <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"),
+                                          c("-e", shQuote(sprintf("loadNamespace('%s')", pkg))),
+                                          stdout = TRUE, stderr = TRUE))
+          ok <- is.null(attr(out, "status"))
+          if (!ok) cat(sprintf("%s does not load:\n%s\n", pkg, paste(utils::tail(out, 3L), collapse = "\n")))
+          ok
+        }
+
+        broken <- Filter(Negate(loads), linksToBoom)
+        if (length(broken) == 0L) {
+          cat("The packages that link to Boom load:", if (length(linksToBoom)) linksToBoom else "none", "\n")
+          quit("no")
+        }
+
+        # Reinstall a package after the broken packages it depends on (bsts after BoomSpikeSlab)
+        deps   <- tools::package_dependencies(broken, db = ip, which = c("Depends", "Imports", "LinkingTo"), recursive = TRUE)
+        broken <- broken[order(vapply(broken, function(pkg) sum(deps[[pkg]] %in% broken), integer(1L)))]
+
+        binaries <- utils::available.packages(utils::contrib.url(cran, "binary"))
+        for (pkg in broken) {
+          version <- ip[pkg, "Version"]
+          if (pkg %in% rownames(binaries) && binaries[pkg, "Version"] == version) {
+            cat("Reinstalling", pkg, version, "from the CRAN binary\n")
+            utils::install.packages(pkg, lib = lib, repos = cran, type = "binary", dependencies = FALSE)
+          } else {
+            cat("Reinstalling", pkg, version, "from source (CRAN has no binary of this version)\n")
+            current <- sprintf("%s/src/contrib/%s_%s.tar.gz", cran, pkg, version)
+            archive <- sprintf("%s/src/contrib/Archive/%s/%s_%s.tar.gz", cran, pkg, pkg, version)
+            tarball <- file.path(tempdir(), basename(current))
+            if (inherits(try(utils::download.file(current, tarball, quiet = TRUE), silent = TRUE), "try-error"))
+              utils::download.file(archive, tarball, quiet = TRUE)
+            utils::install.packages(tarball, lib = lib, repos = NULL, type = "source")
+          }
+        }
+
+        stillBroken <- Filter(Negate(loads), broken)
+        if (length(stillBroken))
+          stop("Still not loadable after reinstalling: ", paste(stillBroken, collapse = ", "))
+        cat("Reinstalled and loadable:", broken, "\n")
+      shell: Rscript {0}
+
     - uses: r-lib/actions/setup-r-dependencies@v2
       if: inputs.packages == 'latest'
       with:

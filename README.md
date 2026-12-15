@@ -56,6 +56,10 @@ platform, so a module also learns whether it still runs with the JASP that users
 have. That job is only added when the run does not choose its JASP version or
 jaspSyntax itself.
 
+On macOS the lockfile setup checks that the packages linking to Boom (BoomSpikeSlab, bsts) load, and reinstalls
+those that do not from CRAN: the Posit Package Manager binaries of these packages are built without Boom's library
+and fail to load (`symbol not found in flat namespace '__ZN4BOOM9GlobalRng3rngE'`).
+
 The workflows retain their own job matrices, schedule checks, unit tests,
 environment artifacts, coverage calculation, and Codecov upload. Coverage
 uses the same Linux/lockfile setup as unit tests, including installing JAGS
