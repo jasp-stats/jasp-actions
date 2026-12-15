@@ -5,8 +5,13 @@ name: Reusable workflow to generate the unit tests of JASP files
 # generated tests of JASP files that are gone. The tests come from jaspTools (as makeTestsFromExamples makes them):
 # one test file per JASP file, test-<source>-<name>.R, with a test_that() block per analysis.
 #
-# The new tests are proposed in a pull request from botExampleTests/<branch> into the branch that triggered the run,
-# so that their expected results are reviewed before they are merged. That pull request is updated by later runs.
+# On a push (or workflow_dispatch) the new tests are proposed in a pull request from botExampleTests/<branch> into the
+# branch that triggered the run, so that their expected results are reviewed before they are merged. That pull request
+# is updated by later runs.
+#
+# On a pull_request the tests are added to the pull request itself: committed to its branch when that branch is in the
+# module repository, and otherwise (a fork, whose run gets a read-only token) uploaded as a patch that
+# comment-example-tests.yml, triggered by workflow_run, posts on the pull request.
 
 on:
   workflow_call:
@@ -59,11 +64,11 @@ on:
 jobs:
   generate-example-tests:
     # Forks inherit the caller workflow, but should only open pull requests when asked to. Never for the bot branch
-    # itself, nor for pull requests (their merge ref is no branch to propose tests to).
+    # itself, nor for the pull requests of the bot.
     if: >-
       (github.repository_owner == 'jasp-stats' || github.event_name == 'workflow_dispatch')
-      && startsWith(github.ref, 'refs/heads/')
-      && !startsWith(github.ref_name, 'botExampleTests/')
+      && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/'))
+      && !startsWith(github.head_ref || github.ref_name, 'botExampleTests/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -76,13 +81,21 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       BOT_BRANCH: botExampleTests/${{ github.ref_name }}
+      # pull_request: add the tests to the pull request itself instead of proposing them in a pull request of the bot
+      IS_PR: ${{ github.event_name == 'pull_request' }}
+      FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+      HEAD_REF: ${{ github.head_ref }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
 
     steps:
       # The history decides which tests are out of date. Check out with the GITHUB_TOKEN: the push token is only
-      # needed to push.
+      # needed to push. A pull request is checked out at its head, not at its merge commit, as the tests are added to
+      # its branch.
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -100,7 +113,7 @@ jobs:
           dry-run: 'true'
 
       - name: Close the pull request when everything is up to date
-        if: steps.check.outputs.todo == '0'
+        if: steps.check.outputs.todo == '0' && env.IS_PR != 'true'
         env:
           GH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
         run: |
@@ -138,18 +151,80 @@ jobs:
           files: ${{ inputs.files }}
           accept: ${{ inputs.accept }}
           timeout-minutes: ${{ inputs.timeout_minutes }}
+          output-dir: ${{ runner.temp }}/example-tests
+
+      # Also when nothing is out of date: comment-example-tests then updates an earlier comment
+      - name: Make a patch for the pull request from a fork
+        if: ${{ !cancelled() && env.FROM_FORK == 'true' }}
+        env:
+          OUTPUT_DIR: ${{ runner.temp }}/example-tests
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          echo "$PR_NUMBER" > "$OUTPUT_DIR/pr-number"
+          git add --all -- tests/testthat
+          if git diff --cached --quiet; then
+            echo "No test changed."
+          else
+            git diff --cached --stat
+            git diff --cached --binary > "$OUTPUT_DIR/example-tests.patch"
+            echo "::notice::A pull request from a fork cannot receive commits from GitHub Actions: the tests are in example-tests.patch in the artifact of this run."
+          fi
+        shell: bash
 
       - name: Upload the summary and the snapshot review
-        if: always() && steps.generate.outputs.output-dir != ''
+        if: always() && (steps.generate.outputs.output-dir != '' || env.FROM_FORK == 'true')
         uses: actions/upload-artifact@v7
         with:
           name: example-tests-attempt-${{ github.run_attempt }}
-          path: ${{ steps.generate.outputs.output-dir }}
+          path: ${{ runner.temp }}/example-tests
           if-no-files-found: ignore
           retention-days: ${{ inputs.artifact_retention_days }}
 
+      - name: Commit the tests to the pull request
+        if: steps.check.outputs.todo != '0' && env.IS_PR == 'true' && env.FROM_FORK != 'true'
+        env:
+          PUSH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
+          GH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
+          TOKEN_NAME: ${{ secrets.PUSH_TOKEN && 'PUSH_TOKEN' || 'GITHUB_TOKEN' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          paths=(tests/testthat)
+          if [ -z "$(git status --porcelain -- "${paths[@]}")" ]; then
+            echo "No test changed."
+            exit 0
+          fi
+          git status --short -- "${paths[@]}"
+
+          # A token git cannot use only shows up as "could not read Username", so check it first
+          if ! permissions=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.push // "unknown"' 2>&1); then
+            echo "::error::${TOKEN_NAME} cannot access ${GITHUB_REPOSITORY}, it is probably expired or revoked: ${permissions}"
+            exit 1
+          fi
+          if [ "${permissions}" = "false" ]; then
+            echo "::error::${TOKEN_NAME} has no write access to ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+          remote="https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add --all -- "${paths[@]}"
+          git commit --quiet -m "Update the unit tests of the JASP files" \
+                            -m "Generated by jasp-actions/generate-example-tests from ${HEAD_SHA}: ${RUN_URL}"
+
+          # No force: when the branch moved on meanwhile, the run of that push catches up (it reads the history)
+          if ! git push "$remote" "HEAD:refs/heads/${HEAD_REF}"; then
+            echo "::warning::${HEAD_REF} moved on since ${HEAD_SHA:0:9}; the run for its new commits adds the tests."
+            exit 0
+          fi
+          if [ "$TOKEN_NAME" = "GITHUB_TOKEN" ]; then
+            echo "::warning::Pushed with the GITHUB_TOKEN: the checks of the pull request do not run again by themselves. Pass PUSH_TOKEN to have them run on the new tests."
+          fi
+        shell: bash
+
       - name: Propose the tests in a pull request
-        if: steps.check.outputs.todo != '0'
+        if: steps.check.outputs.todo != '0' && env.IS_PR != 'true'
         env:
           PUSH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
           GH_TOKEN: ${{ secrets.PUSH_TOKEN || github.token }}
