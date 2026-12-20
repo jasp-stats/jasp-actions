@@ -348,12 +348,45 @@ runs:
       run: cat("options(renv.install.timeout = 10800L)\n", file = Sys.getenv("R_PROFILE_USER"), append = TRUE)
       shell: Rscript --vanilla {0}
 
-    - uses: r-lib/actions/setup-renv@v2
+    # Match r-lib/actions/setup-renv@v2's cache layout. Save on successful
+    # restore, before later steps can fail or add packages outside the lockfile.
+    - name: Activate renv
       if: inputs.packages == 'lockfile'
+      shell: Rscript {0}
+      run: renv::activate()
+
+    - name: Identify the renv package cache
+      if: inputs.packages == 'lockfile'
+      id: renv-key
+      shell: Rscript {0}
+      run: |
+        cat("prefix=", sessionInfo()$running, "-", R.Version()$version.string, "-8-\n",
+            file = Sys.getenv("GITHUB_OUTPUT"), sep = "", append = TRUE)
+
+    - name: Restore cached renv packages
+      if: inputs.packages == 'lockfile'
+      id: renv-cache
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
       with:
-        # A lockfile update can restore an older cache, and renv 1.3.1 can then test-load a package
-        # (gridExtra) whose cached dependency (gtable) needed a newer package (rlang) not installed yet.
-        cache-version: 8
+        path: |
+          ${{ env.RENV_PATHS_ROOT }}
+          renv/library
+        key: ${{ steps.renv-key.outputs.prefix }}${{ hashFiles('renv.lock') }}
+        restore-keys: ${{ steps.renv-key.outputs.prefix }}
+
+    - name: Restore locked dependencies
+      if: inputs.packages == 'lockfile'
+      shell: Rscript {0}
+      run: renv::restore()
+
+    - name: Save restored renv packages
+      if: inputs.packages == 'lockfile' && steps.renv-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
+      with:
+        path: |
+          ${{ env.RENV_PATHS_ROOT }}
+          renv/library
+        key: ${{ steps.renv-cache.outputs.cache-primary-key }}
 
     - uses: r-lib/actions/setup-r-dependencies@v2
       if: inputs.packages == 'latest'
