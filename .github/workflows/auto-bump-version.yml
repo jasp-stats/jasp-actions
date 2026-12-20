@@ -37,12 +37,11 @@ jobs:
           # 1. Extract version from current commit
           RAW_VERSION=$(grep -i "^Version:" DESCRIPTION | awk '{print $2}' | tr -d '\r') 
 
-          # 2. STRICT FORMAT CHECK: Must be exactly x.y.z (numbers only)
-          if [[ ! "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "❌ ERROR: Version '$RAW_VERSION' is not in strictly x.y.z format."
-            echo "Failing workflow to prevent malformed versioning."
+          # Three-component versions have an implicit patch of zero.
+          if [[ ! "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Invalid version '$RAW_VERSION'. Expected three or four numeric components."
             exit 1
-          fi 
+          fi
 
           # 3. Get version from previous commit safely
           OLD_ON_BRANCH=$(git show HEAD^:DESCRIPTION 2>/dev/null | grep -i "^Version:" | awk '{print $2}' | tr -d '\r' || true) 
@@ -54,18 +53,11 @@ jobs:
             exit 0
           fi
 
-          # 5. z+1
-          IFS='.' read -r -a PARTS <<< "$RAW_VERSION"
-          X=${PARTS[0]}
-          Y=${PARTS[1]}
-          Z=${PARTS[2]} 
-          Z=$((Z + 1))
-          NEW_VERSION="$X.$Y.$Z" 
-
-          echo "Bumping version from $RAW_VERSION to $NEW_VERSION" 
-
-          # 6. Write to file (safely overwrites whatever comes after "Version: ")
-          sed -i "s/^Version:.\*/Version: $NEW_VERSION/i" DESCRIPTION 
+          # Only a human-requested beta or release changes the first three components.
+          IFS=. read -r major release beta patch <<< "$RAW_VERSION"
+          NEW_VERSION="$major.$release.$beta.$((10#${patch:-0} + 1))"
+          echo "Bumping version from $RAW_VERSION to $NEW_VERSION"
+          sed -i "s/^Version:.*/Version: $NEW_VERSION/i" DESCRIPTION
 
           # Export for next step
           echo "NEW_VERSION=$NEW_VERSION" >> "$GITHUB_ENV"
