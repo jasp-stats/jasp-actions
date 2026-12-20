@@ -2,6 +2,37 @@
 
 centralized location for custom jasp-actions
 
+## Module PR checks
+
+After a release containing `module-pr.yml` reaches `v1`, replace each module's
+`remind-news.yml` with this caller in `.github/workflows/module-pr.yml`.
+
+```yaml
+name: Module PR checks
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: jasp-stats/jasp-actions/.github/workflows/module-pr.yml@v1
+```
+
+The job reads two Git trees and uses a pinned copy of the shared
+[PR checker](https://github.com/jasp-stats/jasp-agent-instructions#readme).
+It runs no module scripts, needs no R installation or repository secrets and
+writes reminders to the job summary instead of posting comments. Update the
+checker pin here after reviewing upstream changes. Test the pinned revision
+with `python3 test-check-pr.py` in the instructions checkout.
+
+A `fix/` branch, `fix:` title or `bug` label enables the patch reminder.
+Reviewers decide whether the heuristics apply. A contributor can change a
+module's caller, so review workflow edits too. Keep the legacy reusable
+workflow until all callers migrate. Updating the shared tag alone cannot
+change a module's event trigger.
+
+
 ## Shared R test setup
 
 Unit tests and coverage both use `setup-r-test-env/action.yml`. Change R/package

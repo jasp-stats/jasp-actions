@@ -1,0 +1,53 @@
+name: Module PR checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  module-checks:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: module
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: jasp-stats/jasp-agent-instructions
+          ref: 47cb22b41098aaab377f7862ccd92cb383300612
+          path: checker
+          persist-credentials: false
+          sparse-checkout: |
+            check-pr.py
+            module-files/gitignore
+          sparse-checkout-cone-mode: false
+      - name: Review module changes
+        working-directory: module
+        shell: bash
+        env:
+          BUG_FIX: ${{ startsWith(github.head_ref, 'fix/') || startsWith(github.event.pull_request.title, 'fix:') || contains(github.event.pull_request.labels.*.name, 'bug') }}
+        run: |
+          set -euo pipefail
+          # Compare the proposed merge to its actual first parent.
+          git rev-parse --verify HEAD^2 >/dev/null
+          args=()
+          if [[ "$BUG_FIX" == true ]]; then args+=(--bug-fix); fi
+          report="$RUNNER_TEMP/module-check.txt"
+          status=0
+          python3 -I ../checker/check-pr.py HEAD^1 HEAD "${args[@]}" > "$report" || status=$?
+          cat "$report"
+          {
+            echo '### Module PR checks'
+            echo
+            sed 's/^/    /' "$report"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^REVIEW ' "$report"; then
+            echo '::warning::Review the module changes listed in the job summary.'
+          fi
+          exit "$status"
