@@ -26,6 +26,12 @@ writes reminders to the job summary instead of posting comments. Update the
 checker pin here after reviewing upstream changes. Test the pinned revision
 with `python3 test-check-pr.py` in the instructions checkout.
 
+Create the `ci-change` label in each pilot repository. Changes to workflows,
+local actions and CODEOWNERS fail until a maintainer marks the PR with this
+label. The check then lists the files for review. Labels persist across
+pushes. Require code owner approval and dismiss stale reviews on new pushes
+through branch rules. This check alone cannot prevent a job from starting.
+
 A `fix/` branch, `fix:` title or `bug` label enables the patch reminder.
 Reviewers decide whether the heuristics apply. A contributor can change a
 module's caller, so review workflow edits too. Keep the legacy reusable

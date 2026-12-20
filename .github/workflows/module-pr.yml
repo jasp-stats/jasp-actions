@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: jasp-stats/jasp-agent-instructions
-          ref: 47cb22b41098aaab377f7862ccd92cb383300612
+          ref: 1099cc71b10eccda2c16c4d3107572b43b85dd16
           path: checker
           persist-credentials: false
           sparse-checkout: |
@@ -31,6 +31,7 @@ jobs:
         working-directory: module
         shell: bash
         env:
+          CI_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'ci-change') }}
           BUG_FIX: ${{ startsWith(github.head_ref, 'fix/') || startsWith(github.event.pull_request.title, 'fix:') || contains(github.event.pull_request.labels.*.name, 'bug') }}
         run: |
           set -euo pipefail
@@ -38,6 +39,7 @@ jobs:
           git rev-parse --verify HEAD^2 >/dev/null
           args=()
           if [[ "$BUG_FIX" == true ]]; then args+=(--bug-fix); fi
+          if [[ "$CI_CHANGE" == true ]]; then args+=(--ci-change); fi
           report="$RUNNER_TEMP/module-check.txt"
           status=0
           python3 -I ../checker/check-pr.py HEAD^1 HEAD "${args[@]}" > "$report" || status=$?
