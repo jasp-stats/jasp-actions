@@ -48,7 +48,7 @@ jobs:
       - name: Set up the test environment
         uses: $/setup-r-test-env
         with:
-          r-version: '4.5.2'
+          r-version: '4.6.2'
           packages: lockfile
           needs-jags: ${{ inputs.needs_JAGS }}
 
