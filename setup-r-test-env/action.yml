@@ -367,7 +367,7 @@ runs:
     - name: Restore cached JAGS 5 on Linux
       if: runner.os == 'Linux' && inputs.needs-jags == 'true'
       id: jags-linux-cache
-      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
       with:
         path: /opt/jags
         key: jags-5.0.3-${{ runner.os }}-${{ runner.arch }}
@@ -395,6 +395,13 @@ runs:
         echo "PKG_CONFIG_PATH=/opt/jags/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
         PKG_CONFIG_PATH="/opt/jags/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" pkg-config --modversion jags
       shell: bash
+
+    - name: Save cached JAGS 5 on Linux
+      if: runner.os == 'Linux' && inputs.needs-jags == 'true' && steps.jags-linux-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
+      with:
+        path: /opt/jags
+        key: ${{ steps.jags-linux-cache.outputs.cache-primary-key }}
 
     # renv's deadline covers the entire install, including source builds on a cold runner.
     - name: Allow three hours for the Windows lockfile restore
@@ -431,7 +438,11 @@ runs:
     - name: Restore locked dependencies
       if: inputs.packages == 'lockfile'
       shell: Rscript {0}
-      run: renv::restore()
+      run: |
+        # r-lib/actions/setup-r@v2 sets RENV_CONFIG_REPOS_OVERRIDE to CRAN-only PPM,
+        # which drops extra repositories from renv.lock (e.g. BioCsoft in jaspMetaAnalysis).
+        Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE")
+        renv::restore()
 
     # Posit Package Manager's macOS binaries of the packages that link to Boom (BoomSpikeSlab, bsts) are built without
     # Boom's library: they leave its symbols to be looked up at load time, so loading them fails with
