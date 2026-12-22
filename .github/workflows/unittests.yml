@@ -79,16 +79,16 @@ jobs:
         JASP_VERSION: ${{ inputs.jasp_version }}
       run: |
         MATRIX='[
-          {"os":"macos-latest",  "r":"4.5.2","packages":"lockfile","jasp":"run"},
-          {"os":"windows-latest","r":"4.5.2","packages":"lockfile","jasp":"run"},
-          {"os":"ubuntu-latest", "r":"4.5.2","packages":"lockfile","jasp":"run"},
-          {"os":"ubuntu-latest", "r":"4.5.2","packages":"latest",  "jasp":"run"}
+          {"os":"macos-latest",  "r":"4.6.2","packages":"lockfile","jasp":"run"},
+          {"os":"windows-latest","r":"4.6.2","packages":"lockfile","jasp":"run"},
+          {"os":"ubuntu-latest", "r":"4.6.2","packages":"lockfile","jasp":"run"},
+          {"os":"ubuntu-latest", "r":"4.6.2","packages":"latest",  "jasp":"run"}
         ]'
         if [ "$RELEASE_JOB" = "true" ] && [ "$R_UNIVERSE" != "true" ] \
            && { [ -z "$JASPSYNTAX" ] || [ "$JASPSYNTAX" = "development" ]; } \
            && [ "$JASPSYNTAX_SOURCE" != "r-universe" ] \
            && { [ -z "$JASP_VERSION" ] || [ "$JASP_VERSION" = "development" ]; }; then
-          MATRIX=$(echo "$MATRIX" | jq -c '. + [{"os":"ubuntu-latest","r":"4.5.2","packages":"lockfile","jasp":"release"}]')
+          MATRIX=$(echo "$MATRIX" | jq -c '. + [{"os":"ubuntu-latest","r":"4.6.2","packages":"lockfile","jasp":"release"}]')
         fi
         echo "matrix={\"include\":$(echo "$MATRIX" | jq -c .)}" >> "$GITHUB_OUTPUT"
       shell: bash
