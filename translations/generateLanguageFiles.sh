@@ -18,7 +18,6 @@ LANG_LIST=(
   "id"      # Indonesian
   "it"      # Italian
   "ja"      # Japanese
-  "mk"      # Macedonian
   "nl"      # Dutch
   "pl"      # Polish
   "pt"      # Portuguese
