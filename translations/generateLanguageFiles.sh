@@ -3,7 +3,33 @@
 MODULE_NAMES=${1:-"jaspTestModule"}
 MODULE_NAMES=$(echo $MODULE_NAMES | cut -d'/' -f 2)
 PATH_TO_R_FILE=$2
-LANGUAGE_CODES=${3:-"ar bo de es eu fa fr gl hu id it ja mk nl pl pt ru sr ta tr zh_Hans zh_Hant"}
+
+LANG_LIST=(
+  "ar"      # Arabic
+  "bo"      # Tibetan
+  "de"      # German
+  "es"      # Spanish
+  "et"      # Estonian
+  "eu"      # Basque
+  "fa"      # Persian
+  "fr"      # French
+  "gl"      # Galician
+  "hu"      # Hungarian
+  "id"      # Indonesian
+  "it"      # Italian
+  "ja"      # Japanese
+  "nl"      # Dutch
+  "pl"      # Polish
+  "pt"      # Portuguese
+  "ru"      # Russian
+  "sr"      # Serbian
+  "ta"      # Tamil
+  "tr"      # Turkish
+  "zh_Hans" # Simplified Chinese
+  "zh_Hant" # Traditional Chinese
+)
+
+LANGUAGE_CODES=${3:-"${LANG_LIST[*]}"}
 
 create_file_if_it_doesnt_exist() {
 	if [ ! -f "$1" ]; then
