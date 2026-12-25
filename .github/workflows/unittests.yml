@@ -210,4 +210,7 @@ jobs:
           name: snapshot-diffs-${{ matrix.os }}-R-${{ matrix.r }}-${{ matrix.packages }}-${{ matrix.jasp }}-attempt-${{ github.run_attempt }}
           path: |
             tests/testthat/_snaps/**/*.new.svg
+            tests/testthat/_snaps/**/*.table.new.json
+            tests/testthat/_snaps/**/*.new.html
+            tests/testthat/_snaps/**/reference_plotobject/*.new.rds
           if-no-files-found: ignore
